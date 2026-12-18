@@ -124,6 +124,8 @@ public function integer uf_sync_om_inventory (string asproject, string aswarehou
 public function integer uf_process_boh_sap ()
 public function integer uf_process_projectcode (string aspath)
 public function integer uf_process_customer (string aspath, string asproject)
+public function real of_convert (real ar_data, string as_mesure_from, string as_mesure_to)
+public function integer uf_process_cubiscan (string aspath, string asproject)
 end prototypes
 
 public function integer uf_process_so (string aspath, string asproject);//Process Material Transfer (Sales Order) for PANDORA (used SIKA as a template)
@@ -1494,14 +1496,18 @@ Choose Case Upper(Left(asFile,2))
 		
 	Case 'IM' /* Item Master File */
 		liRC = uf_Process_ItemMaster(asPath, asProject)	
+		/*12.01.2026 - Added by nisha for SIMS-1036 - Google - Cubiscan Integration to SIMS - starts*/
+	Case 'CU' /* CUbiscan File */
+		liRC = uf_process_cubiscan(asPath, asProject)	
+	/*12.01.2026 - Added by nisha for SIMS-1036 - Google - Cubiscan Integration to SIMS - ends*/
 	Case 'IU' /* Price Update File (may process in ItemMaster function... */
 		liRC = uf_Process_Item_Cost(asPath, asProject)	
 	Case 'PC' /*  Project code File*/	    // Akash Baghel - 07/26/2023...- SIMS-243 calling function for project code
 	     liRC = uf_Process_ProjectCode(asPath)	 // Akash Baghel - 07/26/2023...- SIMS-243 calling function for project code
-  //Begin- Dinesh-SIMS-976-Development for Google – SIMS – Automation of SIMS   Customer Code. 
+  //Begin- Dinesh- 05/11/2026- SIMS-976-Development for Google – SIMS – Automation of SIMS   Customer Code. 
     Case 'CC' /*  Customer code File*/	   
 	     liRC = uf_Process_Customer(asPath,asProject)
-  //End- Dinesh-SIMS-976-Development for Google – SIMS – Automation of SIMS   Customer Code. 
+  //End- Dinesh- 05/11/2026- SIMS-976-Development for Google – SIMS – Automation of SIMS   Customer Code. 
 	Case 'PO' /* Processed PO File */ // TAM 2009/06/16 - Added Rosettanet Mapping
 		Choose Case Upper(Left(asFile,3))
 			Case 'POR' /* Receive Order Files */
@@ -20095,6 +20101,494 @@ Else
 	Return 0
 End If
 //End - Dinesh- 05/112026-SIMS-976-Development for Google – SIMS – Automation of SIMS   Customer Code. 
+end function
+
+public function real of_convert (real ar_data, string as_mesure_from, string as_mesure_to);/*12.01.2026 - Added by nisha for SIMS-1036 - Google - Cubiscan Integration to SIMS*/
+//Added by Nisha for cubiscan (actually can be used for any convertion)
+//Check the value if it is null
+//CM - Centimeters
+//IN - Inches
+//M - Metersmesure
+
+real lr_rtn
+IF isnull(ar_data)  or ar_data = 0 THEN return 0
+
+CHOOSE CASE as_mesure_from
+	CASE 'CM'
+		IF as_mesure_to = 'IN' THEN lr_rtn = round(ar_data * 0.39370078,2)		
+  CASE  'IN'
+		IF as_mesure_to = 'CM' THEN  lr_rtn = round(ar_data * 2.54,2)
+  CASE  'PO'
+		IF as_mesure_to = 'KG' THEN  lr_rtn = round(ar_data * 0.454 ,4) 
+ CASE  'KG'
+		IF as_mesure_to = 'PO' THEN  lr_rtn = round(ar_data * 2.2026432,4)
+ CASE ELSE
+	    return -1
+END CHOOSE
+return lr_rtn
+end function
+
+public function integer uf_process_cubiscan (string aspath, string asproject);/*12.01.2026 - New function Added by nisha for SIMS-1036 - Google - Cubiscan Integration to SIMS*/
+// New function :  to Process Cubiscan (CU) Transaction for Pandora
+String		lsData, lsTemp, lsLogOut, lsStringData, lsSKU, 	  lsMsg
+String 	sql_syntax, ls_Errors, lsFind
+String		lsDuplicateKey, lsProcessedKeys[]
+Integer 	liArrayPos
+Integer	liRC,	liFileNo
+
+Long		llCount,	llPos,  llNewRow, llUpdateCount, llFileRowCount, llFileRowPos, llFindRow,llProcessRowCount
+Long		llLoopCount,ll_IM_Max_Lines,llEndQuote,llLengthSku
+
+Boolean	lbNew, lbError, lbSave,lbDuplicateKey
+
+String		ls_length_ea,ls_width_ea,ls_height_ea,ls_weight_ea,ls_sku_case,ls_length_case,ls_width_case,ls_height_case,ls_weight_case,ls_qty_per
+String	 	ls_machine_id,ls_measured_at,ls_measurement_sys,ls_dim_uom,ls_weight_uom
+decimal 	ldLenEa,ldWgtEa,ldWidthEa,ldHgtEa, ldlLenCS,ldWgtCS,ldWidthCS,ldHgtCS
+
+u_ds_datastore	 ldsItem
+datastore	lu_ds
+
+ldsItem = Create u_ds_datastore
+ldsItem.dataobject= 'd_item_master'
+ldsItem.SetTransObject(SQLCA)
+
+lu_ds = Create datastore
+lu_ds.dataobject = 'd_generic_import'
+
+llUpdateCount = 0
+//Open and read the File In
+lsLogOut = '      - Opening Cubiscan File: ' + asPath + String(Today(), "mm/dd/yyyy hh:mm:ss.fff")
+//asPath
+FileWrite(giLogFileNo,lsLogOut)
+gu_nvo_process_files.uf_write_log(lsLogOut) /*write to Screen*/
+
+liFileNo = FileOpen(asPath,LineMode!,Read!,LockReadWrite!) //open the file
+If liFileNo < 0 Then
+	lsLogOut = "-       ***Unable to Open Cubiscan File for Processing: " + asPath
+	FileWrite(giLogFileNo,lsLogOut)
+	gu_nvo_process_files.uf_write_log(lsLogOut) /*write to Screen*/
+	gu_nvo_process_files.uf_send_email('PANDORA', 'CUSTVAL', 'Unable to open remote Cubiscan file folder. Action required to transfer the Cubiscan file again .', lsLogOut, '')							
+							
+	Return -99 /* we wont move to error directory if we can't open the file here*/
+End If
+//read file and load to datastore for processing
+liRC = FileRead(liFileNo,lsStringData)
+
+Do While liRC > 0
+	llNewRow = lu_ds.InsertRow(0)
+	lu_ds.SetItem(llNewRow,'rec_data',trim(lsStringData))
+	liRC = FileRead(liFileNo,lsStringData)
+Loop /*Next File record*/
+
+FileClose(liFileNo) //close the opened file
+
+//Process each Row
+llFileRowCount = lu_ds.RowCount()
+select code_descript into :ll_IM_Max_Lines from lookup_table where project_id = 'PANDORA' and code_type = 'FLAG' and code_id = 'IM_MAX_LINES';
+
+if llFileRowCount > ll_IM_Max_Lines then
+	lsLogOut = '      !!!! Not loading Cubiscan  file! Too many records (' + string(llFileRowCount) + '). The maximum allowed lines is ' + string(ll_IM_Max_Lines) + ' (as governed in lookup_table, code_id=IM_MAX_LINES).'
+	FileWrite(giLogFileNo,lsLogOut)
+	gu_nvo_process_files.uf_write_log(lsLogOut) /*write to Screen*/
+	gu_nvo_process_files.uf_writeError(lsLogOut)
+	return -1
+end if
+
+w_main.SetMicroHelp("Total Cubiscan Records "+ string(llFileRowCount)+" (including header) have to Process and continues...")
+lsLogOut = "-       Total Cubiscan Records "+ string(llFileRowCount)+" (including header) have to Process..." + asPath
+FileWrite(giLogFileNo,lsLogOut)
+gu_nvo_process_files.uf_write_log(lsLogOut) /*write to Screen*/
+
+For llfileRowPos = 2  to llFileRowCount //Total number of rows fetched form the fie
+	lbSave = True	
+	lsData = trim(lu_ds.GetItemString(llFileRowPos,'rec_Data')) //one complete row from the fetched from the file
+	
+	//Ignore EOF
+	If lsData = "EOF" Then Continue
+	
+	//Make sure first Char is not a delimiter 
+	If Left(lsData,1) = ',' Then
+		lsData = Right(lsData,Len(lsData) - 1)
+	End If
+	
+	lsTemp = Left(lsData,(pos(lsData,',') - 1))
+		
+	lsData = Right(lsData,(len(lsData) - (Len(lsTemp) + 1))) //Strip off until the next delimeter
+
+	//Validate SKU and retrieve existing 
+	If Pos(lsData,',') > 0 Then
+		IF Left(Trim(lsData),1) = '"' THEN
+	 // Find ending quote of SKU
+			llEndQuote = Pos(Mid(lsData,2), '"')
+			IF llEndQuote > 0 THEN
+				lsSKU = Mid(lsData, 2, llEndQuote - 1)
+				llLengthSKU = len(lsSKU) + 2
+			END IF
+			
+		ELSE
+			// Normal SKU without quotes
+				lsSKU = Left(lsData, Pos(lsData, ',') - 1)
+				llLengthSKU = len(lsSKU)
+		END IF
+
+	Else /*error*/
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Data expected for 'SKU' field. Record will not be processed.")
+		lbError = True
+		Continue		
+	End If
+	
+	llCount = ldsItem.Retrieve(asProject, lsSKU)
+	if llCount >0 then 
+		//continue
+	else
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - SKU does not exist. Record will not be processed.")
+		lbError = True
+		Continue	
+	end if
+	
+	//Length maps to Length EA
+	lsData = Right(lsData,(len(lsData) - (llLengthSKU + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_length_ea = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_length_ea = lsData
+	End If
+	
+	
+	if not isnumber(ls_length_ea) or Dec(Trim(ls_length_ea)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Length EA :"+ls_length_ea+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	//width maps to width_ea EA
+	lsData = Right(lsData,(len(lsData) - (Len(ls_length_ea) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_width_ea = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_width_ea = lsData
+	End If
+	
+	if not isnumber(ls_width_ea) or Dec(Trim(ls_width_ea)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Width EA :"+ls_width_ea+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	//height maps to height_ea EA
+	lsData = Right(lsData,(len(lsData) - (Len(ls_width_ea) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_height_ea = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_height_ea = lsData
+	End If
+	
+	if not isnumber(ls_height_ea) or Dec(Trim(ls_height_ea)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Height EA :"+ls_height_ea+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_height_ea) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_weight_ea = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_weight_ea = lsData
+	End If
+
+	if not isnumber(ls_weight_ea) or Dec(Trim(ls_weight_ea)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Weight EA :"+ls_weight_ea+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+
+	lsData = Right(lsData,(len(lsData) - (Len(ls_weight_ea) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_sku_case = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_sku_case = lsData
+	End If
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_sku_case) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_length_case = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_length_case = lsData
+	End If
+	
+	if not isnumber(ls_length_case) or Dec(Trim(ls_length_case)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Length Case :"+ls_length_case+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_length_case) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_width_case = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_width_case = lsData
+	End If
+	
+	If not isnumber(ls_width_case) or Dec(Trim(ls_width_case)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Width Case :"+ls_width_case+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_width_case) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_height_case = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_height_case = lsData
+	End If
+	
+	If not isnumber(ls_height_case) or Dec(Trim(ls_height_case)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Height Case :"+ls_height_case+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_height_case) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_weight_case = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_weight_case = lsData
+	End If
+	
+	If not isnumber(ls_weight_case) or Dec(Trim(ls_weight_case)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Weight Case :"+ls_weight_case+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_weight_case) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_qty_per = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_qty_per = lsData
+	End If
+	
+	If not isnumber(ls_qty_per) or Dec(Trim(ls_qty_per)) <= 0  then
+		gu_nvo_process_files.uf_writeError("Row: " + string(llFileRowPos) + " - Invalid Qty Per :"+ls_qty_per+". Record will not be processed.")
+		lbError = True
+		Continue	
+	End if
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_qty_per) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_machine_id = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_machine_id = lsData
+	End If
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_machine_id) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_measured_at = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_measured_at = lsData
+	End If
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_measured_at) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_measurement_sys = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_measurement_sys = lsData
+	End If
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_measurement_sys) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_dim_uom = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_dim_uom = lsData
+	End If
+	
+	lsData = Right(lsData,(len(lsData) - (Len(ls_dim_uom) + 1))) //Strip off until the next delimeter
+	If Pos(lsData,',') > 0 Then
+		ls_weight_uom = Left(lsData,(pos(lsData,',') - 1))
+	Else
+		ls_weight_uom = lsData
+	End If
+	
+	//----------------------------------------------------
+	// Duplicate Record Validation
+	//----------------------------------------------------
+	lbDuplicateKey = false
+	lsDuplicateKey = Trim(lsSKU) + "|" + &
+                 Trim(ls_length_ea) + "|" + &
+                 Trim(ls_width_ea) + "|" + &
+                 Trim(ls_height_ea) + "|" + &
+                 Trim(ls_weight_ea) + "|" + &
+                 Trim(ls_length_case) + "|" + &
+                 Trim(ls_width_case) + "|" + &
+                 Trim(ls_height_case) + "|" + &
+                 Trim(ls_weight_case) + "|" + &
+                 Trim(ls_qty_per)
+
+	// Check if already processed
+	FOR liArrayPos = 1 TO UpperBound(lsProcessedKeys)
+		IF lsProcessedKeys[liArrayPos] = lsDuplicateKey THEN
+			lbDuplicateKey = true
+			CONTINUE
+		END IF
+	NEXT
+	
+	if lbDuplicateKey = true then
+		gu_nvo_process_files.uf_writeError( "Row: " + String(llFileRowPos) +  " - Duplicate Cubiscan record found for SKU: " + lsSKU + ". Record will not be processed.")		
+		lbError = TRUE
+		CONTINUE
+	end if
+	// Store the first occurrence
+	lsProcessedKeys[UpperBound(lsProcessedKeys) + 1] = lsDuplicateKey
+	
+	llCount = ldsItem.RowCount() //get Item's count
+	FOR llPos = 1 to llCount
+		
+		//Update record defaults
+		ldsItem.SetItem(llPos, 'Last_user', 'SIMSFP')
+		ldsItem.SetItem(llPos, 'last_update', today())
+		ldsItem.SetItem(llPos, 'standard_of_Measure', 'M')//As per BUIT, always Metric in Item Master table
+		ldsItem.SetItem(llPos,'User_Field20',ls_machine_id + ' ' + String(Today(), "yyyy-mm-dd") ) 
+		ldsItem.SetItem(llPos,'uom_1','EA') //Default EA for UOM_1 column 
+		
+		//length_1 : converting length to CM, if necessary
+		ldLenEa = Dec(trim(ls_length_ea))  //Converting string to decimal for length column 
+		If ldLenEa > 0 Then
+			if UPPER(ls_measurement_sys) = 'IMPERIAL'  AND Upper(ls_dim_uom) = 'IN' then 
+				ldLenEa = Round(of_convert(ldLenEa,'CM','IN'),4)
+			end if
+		Else
+			ldLenEa = 0.00
+		End If
+	
+	 	ldsItem.SetItem(llPos,'length_1',ldLenEa)
+		 
+		//weight_1 : converting Wgt to Kilos, if necessary
+		ldWgtEa = Dec(trim(ls_weight_ea))  //Converting string to decimal for length column 
+		If ldWgtEa > 0 Then
+			if UPPER(ls_measurement_sys) = 'IMPERIAL'  AND UPPER(ls_weight_uom) ='LB'  then 
+				ldWgtEa = Round(of_convert(ldWgtEa,'KG','PO'),4)
+			end if
+		Else
+			ldWgtEa = 0.00
+		End If
+		ldsItem.SetItem(llPos,'weight_1',ldWgtEa)
+		
+		//Width_1 : converting length to CM, if necessary
+		ldWidthEa = Dec(trim(ls_width_ea))  //Converting string to decimal for length column 
+		If ldWidthEa > 0 Then
+			if UPPER(ls_measurement_sys) = 'IMPERIAL' AND Upper(ls_dim_uom) = 'IN' then
+				ldWidthEa = Round(of_convert(ldWidthEa,'CM','IN'),4)
+			end if
+		Else
+			ldWidthEa = 0.00
+		End If
+	 	ldsItem.SetItem(llPos,'Width_1',ldWidthEa)
+		 
+		 //Height_1: converting length to CM, if necessary
+		 ldHgtEa = Dec(trim(ls_height_ea))  //Converting string to decimal for length column 
+		If ldHgtEa > 0 Then
+			if UPPER(ls_measurement_sys) = 'IMPERIAL' AND Upper(ls_dim_uom) = 'IN' then 
+				ldHgtEa = Round(of_convert(ldHgtEa,'CM','IN'),4)
+			end if
+		Else
+			ldHgtEa = 0.00
+		End If
+	 	ldsItem.SetItem(llPos,'Height_1',ldHgtEa)
+		
+		ldsItem.SetItem(llPos,'uom_2','CS') //Default CS set to UOM_2
+		
+		IF isnumber(trim(ls_qty_per))	THEN	ldsItem.SetItem(llPos,'qty_2', Dec(trim(ls_qty_per))) 
+		
+		IF ls_qty_per = "1" then
+				ldsItem.SetItem(llPos,'Length_2', ldLenEa)			
+				ldsItem.SetItem(llPos,'Width_2', ldWidthEa)			
+				ldsItem.SetItem(llPos,'Height_2', ldHgtEa)			
+				ldsItem.SetItem(llPos,'weight_2', ldWgtEa)			
+		else
+			 //Height_1: converting length to CM, if necessary 
+		    ldlLenCS = Dec(trim(ls_length_case))  //Converting string to decimal for length column 
+			If ldlLenCS > 0 Then
+				if UPPER(ls_measurement_sys) = 'IMPERIAL' AND Upper(ls_dim_uom) = 'IN' then 
+					ldlLenCS = Round(of_convert(ldlLenCS,'CM','IN'),4)
+				end if
+			Else
+				ldlLenCS = 0.00
+			End If
+			ldsItem.SetItem(llPos,'Length_2',ldlLenCS)
+			
+			   
+			ldWidthCS = Dec(trim(ls_width_case))  //Converting string to decimal for length column 
+			If ldWidthCS > 0 Then
+				if UPPER(ls_measurement_sys) = 'IMPERIAL' AND Upper(ls_dim_uom) = 'IN' then 
+					ldWidthCS = Round(of_convert(ldWidthCS,'CM','IN'),4)
+				end if
+			Else
+				ldWidthCS = 0.00
+			End If
+			ldsItem.SetItem(llPos,'Width_2',ldWidthCS)
+			
+			ldHgtCS = Dec(trim(ls_height_case))  //Converting string to decimal for length column 
+			If ldHgtCS > 0 Then
+				if UPPER(ls_measurement_sys) = 'IMPERIAL' AND Upper(ls_dim_uom) = 'IN' then 
+					ldHgtCS = Round(of_convert(ldHgtCS,'CM','IN'),4)
+				end if
+			Else
+				ldHgtCS = 0.00
+			End If
+			ldsItem.SetItem(llPos,'Height_2',ldHgtCS)
+			
+			ldWgtCS = Dec(trim(ls_weight_case))  //Converting string to decimal for length column 
+			If ldWgtCS > 0 Then
+				if UPPER(ls_measurement_sys) = 'IMPERIAL'  AND UPPER(ls_weight_uom) ='LB'  then  
+					ldWgtCS = Round(of_convert(ldWgtCS,'KG','PO'),4)
+				end if
+			Else
+				ldWgtCS = 0.00
+			End If
+			ldsItem.SetItem(llPos,'weight_2',ldWgtCS)
+		end if
+	NEXT
+
+	//Save New Item to DB
+	If lbSave = True then
+		lirc = ldsItem.Update()
+	else
+		Rollback;
+	End if
+	
+	IF liRC = 1 THEN
+		Commit;
+		lsLogOut ="Row: " + string(llfileRowPos) + " SKU: "+lsSku + " processed successfully!  - " + String(Today(), "mm/dd/yyyy hh:mm:ss.fff")
+	else
+		Rollback;
+		lsLogOut = Space(17) + "- ***System Error!  Unable to update Cubiscan Record(s) to database!"
+		Return -1
+	End if
+
+
+	//Not logging every record 
+	llUpdateCount = llUpdateCount +1
+	llLoopCount = llLoopCount + 1
+	if llLoopCount =100 then
+		lsLogOut ="Row: " + string(llfileRowPos) +  " processed.  - " + String(Today(), "mm/dd/yyyy hh:mm:ss.fff")
+		gu_nvo_process_files.uf_write_log(lsLogOut) /*display msg to screen*/
+		FileWrite(gilogFileNo,lsLogOut)
+		llLoopCount=0
+	end if
+
+Next /*File row to Process */
+
+lsLogOut = Space(10) + String(llUpdateCount) + ' Cubiscan Records were successfully Updated.' + String(Today(), "mm/dd/yyyy hh:mm:ss.fff")
+FileWrite(gilogFileNo,lsLogOut)
+
+Destroy ldsItem  
+Destroy lu_ds
+
+If lbError then
+	Return -1
+Else
+	Return 0
+End If
 end function
 
 on u_nvo_proc_pandora.create

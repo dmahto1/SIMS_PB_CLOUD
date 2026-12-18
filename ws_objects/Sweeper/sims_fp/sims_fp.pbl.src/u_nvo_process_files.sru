@@ -5665,11 +5665,11 @@ For llTranPos = 1 to llTranCount
 	Where trans_id = :llTransID
 	using sqlca;
 	
-	//If lsStatus <> 'N' Then Continue
+	If lsStatus <> 'N' Then Continue
 	
 	//If lsStatus <> 'N' Then Continue // Dinesh - 08/29/2022
 	
-	If lsStatus <> 'D' Then Continue// // Dinesh - 07/04/2025
+	//If lsStatus <> 'D' Then Continue// // Dinesh - 07/04/2025
 
 	//SEPT 2019 - MikeA : S38259 Feature F18585: Change Sweeper to Limit 945s from Site to 10 per Cycle  (Bosch only)
 
@@ -11041,6 +11041,7 @@ String lsWH_Code  // 11/19/2010 ujh: ( LU Loc)  Last_Update reflect Local Wh not
 String  lsAllowMultDelNbrs		//03/13/2019 GailM Check project flag
 DateTime ldtWhTime // 11/19/2010 ujh: ( LU Loc)  Last_Update reflect Local Wh not GMT
 Boolean	lbError,	lbValError, lbNewDO, lbDetailErrors, lbSendDst
+String ls_ord_status_method // Dinesh - 12/16/2026- SIMS-1047-CORE: Add Logging in Method Trace: 1-When User Deletes Order Line or Header (Inbound and Outbound) and 2-When Sweeper Voids an Order
 
 Decimal	lddono, ldQty
 Integer	liRC
@@ -11425,14 +11426,15 @@ For llHeaderPos = 1 to llHeaderCount
 							For llSkuRowPos = 1 to llSkuRowCount
 								isDeleteSkus[llSkuRowPos] = ldsDeliveryDetail.GetItemString(llSkuRowPos,'sku')
 							Next
-							
+							ls_ord_status_method = idsDeliveryMaster.GetITemString(1,'Ord_Status')
+							f_method_trace_special( asproject, this.ClassName() + ' - uf_process_delivery_order', 'Order status before set to Voided' ,lsOrderNo,ls_ord_status_method,'',"") // Dinesh - 11/30/2026-SIMS-1047-CORE: Add Logging in Method Trace When Sweeper Sets Order to Void (when Google sends Cancel)
 							Update delivery_master
 							Set ord_status = 'V'
 							where project_id = :lsProject
 							and do_no = :lsDoNo;
 							
-							uf_writeError("Order Nbr: " + string(lsOrderNo) + " - Order is voided!") // Dinesh - 10/12/2026
-						
+							f_method_trace_special( asproject,this.ClassName() + ' - uf_process_delivery_order', 'Order Status after set to voided' ,lsOrderNo,ls_ord_status_method,'',"") // Dinesh - 11/30/2026-SIMS-1047-CORE: Add Logging in Method Trace When Sweeper Sets Order to Void (when Google sends Cancel)
+							
 						End if
 					  Continue /*next header*/
 					End if

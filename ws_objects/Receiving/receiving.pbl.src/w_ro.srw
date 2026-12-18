@@ -223,7 +223,7 @@ boolean ib_adj = True // Dinesh - 06/17/2025- SIMS-739- PH - Google – SIMS-Fix
 boolean ib_insert_mm = True // Dinesh - 04/07/2026-SIMS-954-Google - SIMS - Bug from SIMS-739 - GR transactions not inserted for orders
 boolean ib_insert_gr = True // Dinesh - 04/07/2026-SIMS-954-Google - SIMS - Bug from SIMS-739 - GR transactions not inserted for orders
 integer ii_ret 
-long il_detail_del //Dinesh -11/23/2026
+long il_detail_del //Dinesh- 12/03/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
 
 String	isScanColumn
  
@@ -246,7 +246,7 @@ boolean ibDejaVu	// 08/15/2014 Pandora Issue #883 - DejaVu IB orders w/container
 boolean ibDejaVu_Asked, ibDejaVu_Override //work around for DejaVu orders. the ...Override is in the lookup table to turn this on or off.  The ...Asked is for individual order
 boolean ibMIM   //GailM 07/03/2017 - SIMSPEVS-654 - PAN SIMS allow container/serial capture in 2D Barcode - BOX ID
 boolean ib_inbound //03/01/2021 - Dinesh - S54346 - Google - SIMS -  Footprints Inbound Warning Enhancement
-boolean ib_delete_orderdetail //Dinesh - 11/06/2026
+boolean ib_delete_orderdetail //Dinesh- 12/03/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
 
 u_nvo_carton_serial_scanning iuo_carton_serial_scanning
 u_nvo_check_digit_validations iuo_check_digit_validations
@@ -263,7 +263,7 @@ datastore	idsRLScan
 datastore	idsMarlAdjustment
 datastore 	idsDOPicking
 datastore     idsputawaytracelog,ids_trace_loc_changel//SIMS-55 Dhirendra
-datastore idsorderdetailmethodtrace //Dinesh - 11/06/2026
+datastore idsorderdetailmethodtrace // Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
 string 		isRLSkuList[]
 string		isQualityHoldFlag[]
   string		isRLSkuMARL[]
@@ -335,6 +335,7 @@ Boolean ibPressF10Unlock =FALSE //17-Aug-2015 :Madhu- Added to prevent Manul sca
 Boolean ibFromWMS = FALSE
 String is_dangerous_item //08-Jun-2016 Madhu Added for Commodity Authorized User
 Long il_detail_row	//08-Jun-2016 Madhu Added for Commodity Authorized User
+long il_detail_del_total // Dinesh - 12/10/2026-SIMS-1046
 
 //GailM 07/13/2017 SIMSPEVS-737 PAN SIMS Soft warning for two separate owner codes on one location
 Boolean ib_allow_multi_owner_per_location = FALSE
@@ -351,6 +352,7 @@ Boolean ib_puaway_gen =FALSE// SIMS-55 -Dhirendra for trace log for putaway gene
 Boolean ib_AutoFill_Shift_Select = false
 Long 	   il_AutoFill_Start_Row = 0
 end variables
+
 forward prototypes
 public function integer wf_set_comp_filter (string as_action)
 public function string wf_generate_pulse_imi ()
@@ -2801,7 +2803,8 @@ If llBAtchSeq > 0 Then
 			if lsSerialNo > '-' then 
 				ldsEDIDetail.DeleteRow( llFindRow ) 
 			end if
-			If ldBOQty = 0 or llFindRow = ldsEDIDetail.RowCOunt() Then
+			//If ldBOQty = 0 or llFindRow = ldsEDIDetail.RowCOunt() Then  //commented by Nisha for SIMS-1017 :Google-SIMS-Bug in Backorder generation for Serialized product
+			If (ldBOQty = 0 or llFindRow = ldsEDIDetail.RowCOunt()) AND  (lsSerialNo = '-' OR IsNull(lsSerialNo)) Then  //commented by Nisha for SIMS-1017 :Google-SIMS-Bug in Backorder generation for Serialized product
 				llFindRow = 0
 			Else
 				llFindRow ++
@@ -11630,6 +11633,7 @@ String ls_invoice_no,ls_User_IdW,ls_spid,ls_Edit_Mode,ls_Order_No,lsinvoice_no,l
 datetime ld_entry_dateW,ld_entry_dateR
 string ls_ord_status, ls_trans_order
 long ll_find,ll_row_count, ll_trans_id
+long m,ll_lineitem_no 
 //SIMS-55 Added by Dhirendra-start
 dwitemstatus l_status
 boolean lb_read,lb_readonly
@@ -12137,28 +12141,22 @@ If idw_main.RowCount() > 0 Then
 		if li_ret = 1 then 	li_ret = idsmarladjustment.update()
 	end if
 End If
-//Begin - Dinesh - 11/06/2026
-long m,ll_lineitem_no
+//Begin- Dinesh- 12/03/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+string ls_Ord_Nbr
+ls_Ord_Nbr = upper(idw_main.GetITemString(1,'Supp_Invoice_no'))
 IF li_ret  = 1 and ib_delete_orderdetail = TRUE THEN
-	//IF idsorderdetailmethodtrace.rowcount() > 0 then 
 		IF il_detail_del > 0 then
 		for m = 1 to il_detail_del
-		//for m = 1 to idsorderdetailmethodtrace.rowcount()//
-			ll_lineitem_no=idsorderdetailmethodtrace.getitemnumber(m,'line_no',Delete!,true)
-			//ll_lineitem_no =  idsorderdetailmethodtrace.getitemnumber(m,'line_no')
-			
-		 	//f_method_trace_special( gs_project, this.ClassName() , 'Record Deleted by ' +gs_userid+' for System No : ' + is_rono,is_rono, '','',is_suppinvoiceno) //Dinesh-11/06/2026			
-			f_method_trace_special( gs_project, this.ClassName() , 'Deleted for line no : ' +String(ll_lineitem_no), is_rono, '','',is_suppinvoiceno) //Dinesh-11/06/2026	
-			//f_method_trace_special( gs_project, this.ClassName() , 'Locking order to R by ' +gs_userid+' for session :' + String(ll_spid),is_rono, '','',is_suppinvoiceno) 	//nisha2-update added
-			// f_method_trace( ll_method_trace_id, this.ClassName(), 'Deleted for line item '+string(ll_lineitem_no)+ ' for System No : '+ (idw_Main.GetITemString(1,'RO_NO')) )
-			//f_method_trace( ll_method_trace_id, this.ClassName(), 'Record Deleted for line item -' +String(ll_lineitem_no) +' for System No : '+ lsRONO )
-
-			//f_method_trace( ll_method_trace_id, this.ClassName(), 'Record deleted for System No : '+ lsRONO )
+			ll_lineitem_no =  idsorderdetailmethodtrace.getitemnumber(m,'line_no')
+			f_method_trace_special( gs_project, this.ClassName() + ' - ue_save', 'Inbound Order Detail  ' + "Deleted for line no : " + string(ll_lineitem_no) ,lsRONO, ' ',' ',ls_Ord_Nbr) 
 		next
-			ib_delete_orderdetail= FALSE
-		end if 
+		if isValid( idsorderdetailmethodtrace ) then destroy ( idsorderdetailmethodtrace ) // Dinesh- 12/02/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
+			il_detail_del = 0	
+		end if
+		idsorderdetailmethodtrace = f_datastoreFactory( "d_order_detail_method_trace")// Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
+		ib_delete_orderdetail= FALSE
 	end if  
-//End - Dinesh - 11/06/2026
+//End- Dinesh- 12/03/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
 
 //SIMS-55 Added by Dhirendra-Start
  IF li_ret  = 1 and ib_puaway_gen = TRUE then
@@ -12587,8 +12585,11 @@ end if
 	ids_trace_loc_changel = f_datastoreFactory( "d_putaway_recommend_pandora_gpn" ) //SIMS-55 Added by Dhirendra
 	idsputawaytracelog = f_datastoreFactory( "d_gen_del_putaway_trace" )// SIMS-55 Added by Dhirendra
 //end if
+//if isValid( idsorderdetailmethodtrace ) then destroy ( idsorderdetailmethodtrace ) // Dinesh- 12/02/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
+//il_detail_del = 0 // Dinesh - 12/09/2026- SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+ib_delete_orderdetail = False // Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
+idsorderdetailmethodtrace = f_datastoreFactory( "d_order_detail_method_trace")// Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
 
-idsorderdetailmethodtrace = f_datastoreFactory( "d_order_detail_method_trace")// Dinesh- 11/06/2026
 // Storing into variables
 idw_main = tab_main.tabpage_main.dw_main
 idw_list_sku = tab_main.tabpage_orderdetail.dw_list_sku 
@@ -12988,7 +12989,7 @@ If isValid(w_proc_Asn_order) Then Close(w_proc_Asn_order)
 
 if isValid( idsItemMaster ) then destroy ( idsItemMaster )
 if isValid( idsRLScan ) then destroy ( idsRLScan )
-if isValid( idsorderdetailmethodtrace ) then destroy ( idsorderdetailmethodtrace ) //Dinesh- 11/23/2026
+if isValid( idsorderdetailmethodtrace ) then destroy ( idsorderdetailmethodtrace ) // Dinesh- 12/02/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
 
 f_method_trace_special( gs_project, this.ClassName() , 'Close Inbound order ' ,is_rono, '','',is_suppinvoiceno) //07-Oct-2015 :Madhu Added Method Trace call
 
@@ -13858,6 +13859,10 @@ boolean lb_readonly=False,lb_selfuser=False
  Boolean lb_po_no=True //Dinesh- 04/14/2026-Development for Google - SIMS - Receiving Order - From project Validation for Google Orders 
 //Nxjain Trim the Bol value and udpate the where clause with like function. -20160211
 string ls_from_projectcode,lsFind2 //Added by Nisha - 12/29/2025- SIMS-895- Voiding manual IB orders with invalid Project Code
+//if isValid( idsorderdetailmethodtrace ) then destroy ( idsorderdetailmethodtrace ) // Dinesh- 12/02/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
+il_detail_del = 0 // Dinesh - 12/09/2026- SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+il_detail_del_total = 0 // Dinesh - 12/09/2026- SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+ib_delete_orderdetail = False // Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)	
 long llFindRow2  //Added by Nisha - 12/29/2025- SIMS-895- Voiding manual IB orders with invalid Project Code
 //Set bol = current text
 ls_bol = trim(This.Text)
@@ -16510,28 +16515,40 @@ string text = "&Delete Row"
 end type
 
 event clicked;ib_changed = True
-long ll_insert_row,ll_line_item_no //Dinesh - 11/06/2026
+long ll_insert_row,ll_line_item_no //Dinesh - 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+string ls_Ord_Nbr
 
 If idw_detail.GetRow() > 0 then
-	ll_line_item_no= idw_detail.getitemnumber(1,'line_item_no')  //Dinesh - 11/06/2026
+	ll_line_item_no= idw_detail.getitemnumber(1,'line_item_no')  //Dinesh - 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+	ls_Ord_Nbr = upper(idw_main.GetITemString(1,'Supp_Invoice_no'))
 	idw_detail.DeleteRow(0)
-	//Begin- Dinesh- 11/06/2026
-	IF UPPER(gs_project)='PANDORA' then
+	//Begin- Dinesh- 12/03/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+	long ll_insert_next
+	IF UPPER(gs_project)='PANDORA'  then
 		ib_delete_orderdetail = TRUE
-		IF idsorderdetailmethodtrace.rowcount() =0 then
+		//IF idsorderdetailmethodtrace.rowcount() =0 then
+		IF il_detail_del = 0 then
 	    		ll_insert_row=	idsorderdetailmethodtrace.insertrow(0)
+		ELSEIF il_detail_del > 0 then
+			ll_insert_next  = idsorderdetailmethodtrace.rowcount() +1
+			ll_insert_row=	idsorderdetailmethodtrace.insertrow(ll_insert_next)
 		END IF 
 		idsorderdetailmethodtrace.setitem(ll_insert_row,'line_no',ll_line_item_no)
-		idsorderdetailmethodtrace.setitem(ll_insert_row,'order_no',is_suppinvoiceno)
+		idsorderdetailmethodtrace.setitem(ll_insert_row,'order_no',ls_Ord_Nbr)
+		//il_detail_del = ll_insert_next 
 	END IF  
-	 //f_method_trace_special( gs_project, this.ClassName() , 'Record Deleted by ' +gs_userid+' for System No : ' + is_rono,is_rono, '','',is_suppinvoiceno) //Dinesh-11/05/2026
+	
 End If
-
-il_detail_del=idsorderdetailmethodtrace.rowcount()
+il_detail_del = idsorderdetailmethodtrace.rowcount()
+//End- Dinesh- 11/06/2026-SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
 end event
 
 event constructor;
 g.of_check_label_button(this)
+
+il_detail_del = 0 // Dinesh - 12/09/2026- SIMS-1046-CORE: Add Logging in Method Trace When User Deletes Order Line or Header (Inbound and Outbound)
+
+
 end event
 
 type cb_list_sku from commandbutton within tabpage_orderdetail
